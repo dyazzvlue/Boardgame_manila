@@ -41,6 +41,7 @@ class Game:
         self.hm_index: int = 0  # 当前港务长索引
         self.round_num: int = 0
         self._sub_round: int = 0
+        self.last_roll = None
         self.logger = GameLogger()
 
     # ─────────────────────────────────────────────────────────
@@ -179,6 +180,8 @@ class Game:
     # 单轮逻辑
     # ─────────────────────────────────────────────────────────
     def _run_round(self) -> None:
+        self._sub_round = 0
+        self.last_roll = None
         # 1. 港务长竞拍
         hm = self._bid_harbor_master()
         self.hm_index = self.players.index(hm)
@@ -405,7 +408,7 @@ class Game:
             self._navigator_action()
 
         # 掷骰子（>13越过终点直接进港，==13等待海盗行动）
-        rolls: dict[Goods, int] = {}
+        rolls: dict[str, int] = {}
         track_roll = CFG["game"]["ship_track_length"]
         self._print(self.ui.t("game.roll_section"))
         for g_roll in self.active_goods:
@@ -413,7 +416,7 @@ class Game:
             if ship_r.docked_at is not None or ship_r.hijacked:
                 continue
             roll = self.random.randint(1, 6)
-            rolls[g_roll] = roll
+            rolls[g_roll.value] = roll
             intended = ship_r.position + roll
             ship_r.position = min(intended, track_roll)
             overshot_str = "（越过终点）" if intended > track_roll else ""
@@ -426,6 +429,7 @@ class Game:
                 self.ships[g_roll].dock_to_port()
                 self._print(self.ui.t("game.sail_to_port", good=self.ui.good_str(g_roll)))
 
+        self.last_roll = {'round': self.round_num, 'step': sub_round, 'dice': rolls}
         if sub_round == 2:
             self._pirate_board_action()
         elif sub_round == 3:

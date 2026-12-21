@@ -314,6 +314,7 @@ class ManilaGame(AbstractGame):
         return {
             **serialize_context(ctx),
             'track_length': CFG['game']['ship_track_length'],
+            'last_roll': self._game.last_roll,
             'last_voyage': getattr(self._game, 'last_voyage', {}),
         }
 
