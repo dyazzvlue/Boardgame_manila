@@ -649,6 +649,15 @@ class Game:
     # 回合结束
     # ─────────────────────────────────────────────────────────
     def _end_round(self) -> None:
+        self.last_voyage = {}
+        for good in self.active_goods:
+            ship = self.ships[good]
+            if ship.docked_at is not None:
+                self.last_voyage[good.value] = {
+                    'docked_at': ship.docked_at.name,
+                    'position': ship.position,
+                    'hijacked': ship.hijacked,
+                }
         self.board.reset()
         for g in Goods:
             self.ships[g].reset()

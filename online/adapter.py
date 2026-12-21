@@ -311,7 +311,11 @@ class ManilaGame(AbstractGame):
             "players":      self._players,
             "active_goods": self._game.active_goods,
         }
-        return serialize_context(ctx)
+        return {
+            **serialize_context(ctx),
+            'track_length': CFG['game']['ship_track_length'],
+            'last_voyage': getattr(self._game, 'last_voyage', {}),
+        }
 
     def on_player_disconnected(self, player_idx: int) -> None:
         if 0 <= player_idx < len(self._players):
