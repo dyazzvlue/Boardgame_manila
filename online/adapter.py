@@ -20,7 +20,7 @@ except ImportError as _e:
         f"原始错误: {_e}"
     )
 
-from ..constants import Goods
+from ..constants import CFG, Goods
 from ..player import Player
 from ..ai import AIPlayer
 from ..game import Game
@@ -89,12 +89,14 @@ class _ManilaNetBridgeShim:
         idx = self._player_idx(player_name)
         val = self._b.ask(idx, "buy_stock", {
             "market": _market_to_dict(market),
+            "buy_prices": {good.value: market.buy_price(good) for good in Goods},
             "player_money": player_money,
         })
         if val is None:
             return None
         try:
-            return Goods(val)
+            good = Goods(val)
+            return good if market.can_buy(good) and market.buy_price(good) <= player_money else None
         except ValueError:
             return None
 
@@ -113,24 +115,25 @@ class _ManilaNetBridgeShim:
                 return [g for g in goods_list if g != excluded]
             except ValueError:
                 pass
-        return goods_list
+        return goods_list[:-1]
 
     def ask_ship_placement(self, player_name, active_goods, count, **kw) -> dict:
         self._update()  # 先更新 canvas
         idx = self._player_idx(player_name)
+        total = CFG['game']['ship_start_sum']
+        maximum = 5
         val = self._b.ask(idx, "ship_placement", {
             "active_goods": [g.value for g in active_goods],
             "count": count,
+            "start_sum": total,
+            "max_position": maximum,
         })
-        if isinstance(val, dict):
-            try:
-                return {Goods(k): v for k, v in val.items()}
-            except (ValueError, KeyError):
-                pass
-        # 默认随机放置
-        positions = list(range(1, count + 1))
-        self.random.shuffle(positions)
-        return {g: p for g, p in zip(active_goods, positions)}
+        if (isinstance(val, dict) and set(val) == {good.value for good in active_goods}
+                and all(type(pos) is int and 0 <= pos <= maximum for pos in val.values())
+                and sum(val.values()) == total):
+            return {good: val[good.value] for good in active_goods}
+        base, extra = divmod(total, count)
+        return {good: base + (idx < extra) for idx, good in enumerate(active_goods)}
 
     def ask_deploy_position(self, player_name, ships, board,
                             active_goods, workers_available, **kw):
@@ -143,23 +146,30 @@ class _ManilaNetBridgeShim:
         from .state import _ship_to_dict, _board_to_dict
         idx = self._player_idx(player_name)
         val = self._b.ask(idx, "deploy", {
-            "ships": {g.value: _ship_to_dict(s) for g, s in ships.items()},
+            "ships": {good.value: _ship_to_dict(ships[good]) for good in active_goods},
             "board": _board_to_dict(board),
+            "insurance_gain": CFG['insurance']['immediate_gain'],
             "active_goods": [g.value for g in active_goods],
             "workers_available": workers_available,
         })
-        if val is None:
+        if not isinstance(val, dict):
             return None
         try:
             t = val.get("type", "")
+            slot = val.get('slot', 0)
+            if type(slot) is not int or slot < 0:
+                return None
             if t == "ship":
                 good_val = val.get("good", "")
-                slot = int(val.get("slot", 0))
                 idx1 = next(i for i, g in enumerate(active_goods) if g.value == good_val)
-                return ("ship", idx1, slot)
+                ship = ships[active_goods[idx1]]
+                if not ship.docked_at and not ship.hijacked and slot < len(ship.slots) and ship.slots[slot].is_empty:
+                    return ("ship", idx1, slot)
             elif t in ("port", "shipyard", "navigator", "pirate"):
-                return (t, int(val.get("slot", 0)), 0)
-            elif t == "insurance":
+                slots = getattr(board, f'{t}_slots')
+                if slot < len(slots) and slots[slot].is_empty:
+                    return (t, slot, 0)
+            elif t == "insurance" and board.insurance_slot is None:
                 return ("insurance", 0, 0)
         except (TypeError, ValueError, StopIteration):
             pass
@@ -176,15 +186,19 @@ class _ManilaNetBridgeShim:
         val = self._b.ask(idx, "navigator_moves", {
             "undocked_goods": [g.value for g in still_sailing],
             "move_steps": move_steps,
+            "track_len": CFG['game']['ship_track_length'],
         })
         if isinstance(val, list):
             result = []
             for m in val:
                 try:
-                    result.append((Goods(m["good"]), int(m["step"])))
+                    good, step = Goods(m['good']), m['step']
+                    if good not in still_sailing or type(step) is not int or not step:
+                        return []
+                    result.append((good, step))
                 except (KeyError, ValueError, TypeError):
-                    pass
-            if result:
+                    return []
+            if sum(abs(step) for _, step in result) <= move_steps:
                 return result
         return []
 
@@ -215,7 +229,8 @@ class _ManilaNetBridgeShim:
         if val is None:
             return None
         try:
-            return Goods(val)
+            good = Goods(val)
+            return good if good in boardable_goods else None
         except ValueError:
             return None
 
@@ -226,7 +241,7 @@ class _ManilaNetBridgeShim:
             "target_good": target_good.value,
             "ship": _ship_to_dict(ship),
         })
-        return val if isinstance(val, int) else 0
+        return val if type(val) is int and 0 <= val < len(ship.slots) else 0
 
     def ask_pirate_destination(self, pirate_name, target_good, current_pos, track_len) -> int:
         idx = self._player_idx(pirate_name)

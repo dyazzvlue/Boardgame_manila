@@ -410,7 +410,7 @@ class Game:
         self._print(self.ui.t("game.roll_section"))
         for g_roll in self.active_goods:
             ship_r = self.ships[g_roll]
-            if ship_r.docked_at is not None:
+            if ship_r.docked_at is not None or ship_r.hijacked:
                 continue
             roll = self.random.randint(1, 6)
             rolls[g_roll] = roll
@@ -431,14 +431,12 @@ class Game:
         elif sub_round == 3:
             self._pirate_rob_action()
 
-        # 海盗行动后，正好在终点(=13)且未被劫持的船 → 造船厂
-        # (超过13的船已在掷骰时直接进港；恰好=13且被劫持的船等海盗第3轮控制)
         track_final = CFG["game"]["ship_track_length"]
         for g in self.active_goods:
             ship = self.ships[g]
             if ship.docked_at is None and ship.position == track_final and not ship.hijacked:
-                ship.dock_to_shipyard()
-                self._print(self.ui.t("game.sail_to_yard", good=self.ui.good_str(g)))
+                ship.dock_to_port()
+                self._print(self.ui.t("game.sail_to_port", good=self.ui.good_str(g)))
 
         self.ui.show_ships(self.ships, self.active_goods)
 
@@ -456,7 +454,7 @@ class Game:
                 continue
             nav_player = slot.worker
             move_steps = slot.move
-            still_sailing = [g for g in self.active_goods if self.ships[g].docked_at is None]
+            still_sailing = [g for g in self.active_goods if self.ships[g].docked_at is None and not self.ships[g].hijacked]
             if not still_sailing:
                 break
             if nav_player.is_human:
